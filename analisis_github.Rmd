@@ -1,0 +1,393 @@
+---
+title: "Analisis Transformasi Digital Melalui Platform GitHub dalam Pengembangan Perangkat Lunak Kolaboratif"
+subtitle: "Laporan Regresi Linear Berganda dan Uji Asumsi Klasik"
+author: "Mahasiswa Informatika - Fakultas Teknik Universitas Sultan Ageng Tirtayasa"
+date: "`r format(Sys.Date(), '%d %B %Y')`"
+output:
+  html_document:
+    theme: flatly
+    highlight: tango
+    toc: true
+    toc_float:
+      collapsed: false
+      smooth_scroll: true
+    number_sections: true
+    code_folding: show
+    df_print: paged
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE,
+  fig.align = "center",
+  fig.width = 8,
+  fig.height = 5
+)
+```
+
+# Pendahuluan
+
+Laporan ini menyajikan hasil analisis statistik kuantitatif mengenai pengaruh **Kolaborasi & Komunikasi (`X1`)**, **Fitur & Kegunaan (`X2`)**, dan **Kemudahan Penggunaan (`X3`)** terhadap **Kepuasan Pengguna GitHub (`Y`)** dalam pengembangan perangkat lunak kolaboratif.
+
+Metode yang digunakan adalah **Regresi Linear Berganda (*Ordinary Least Squares* / OLS)** disertai **Uji Asumsi Klasik** (normalitas, multikolinearitas, homoskedastisitas, autokorelasi, dan linearitas) serta visualisasi diagnostik.
+
+---
+
+# Persiapan Pustaka & Pemuatan Data
+
+Kode di bawah otomatis mendeteksi lokasi file `Data_Numerik_GitHub.csv` dan `Data_Kategorik_GitHub.csv` baik jika file `.Rmd` disimpan di folder `statis data` maupun di dalam subfolder `R2`.
+
+```{r load-packages-data}
+library(knitr)
+
+has_ggplot2 <- requireNamespace("ggplot2", quietly = TRUE)
+has_lmtest  <- requireNamespace("lmtest", quietly = TRUE)
+has_car     <- requireNamespace("car", quietly = TRUE)
+
+if (has_ggplot2) library(ggplot2)
+if (has_lmtest)  library(lmtest)
+if (has_car)     library(car)
+
+# Mencari lokasi file CSV secara otomatis (folder saat ini atau subfolder R2)
+path_num <- if (file.exists("Data_Numerik_GitHub.csv")) {
+  "Data_Numerik_GitHub.csv"
+} else if (file.exists("R2/Data_Numerik_GitHub.csv")) {
+  "R2/Data_Numerik_GitHub.csv"
+} else {
+  stop("File 'Data_Numerik_GitHub.csv' tidak ditemukan. Simpan file .Rmd di folder yang sama dengan CSV.")
+}
+
+path_kat <- if (file.exists("Data_Kategorik_GitHub.csv")) {
+  "Data_Kategorik_GitHub.csv"
+} else if (file.exists("R2/Data_Kategorik_GitHub.csv")) {
+  "R2/Data_Kategorik_GitHub.csv"
+} else {
+  NULL
+}
+
+df_raw <- read.csv(path_num, stringsAsFactors = FALSE)
+df_kat <- if (!is.null(path_kat)) read.csv(path_kat, stringsAsFactors = FALSE) else NULL
+
+# Menstandarkan kolom variabel penelitian (X1, X2, X3, Y)
+get_col_or_mean <- function(data, candidates, item_prefixes = NULL) {
+  found <- intersect(candidates, names(data))
+  if (length(found) > 0) {
+    return(as.numeric(data[[found[1]]]))
+  }
+  if (!is.null(item_prefixes)) {
+    item_cols <- unlist(lapply(item_prefixes, function(p) grep(paste0("^", p), names(data), value = TRUE)))
+    if (length(item_cols) > 0) {
+      return(rowMeans(data[, item_cols, drop = FALSE], na.rm = TRUE))
+    }
+  }
+  stop(paste("Kolom tidak ditemukan untuk:", paste(candidates, collapse = ", ")))
+}
+
+df <- data.frame(
+  X1_Kolaborasi = get_col_or_mean(df_raw, c("X1_Kolaborasi", "X1", "Kolaborasi"), c("A1", "A2")),
+  X2_Fitur      = get_col_or_mean(df_raw, c("X2_Fitur", "X2", "Fitur"), c("B1", "B2", "B3", "B4")),
+  X3_Kemudahan  = get_col_or_mean(df_raw, c("X3_Kemudahan", "X3", "Kemudahan"), c("C1")),
+  Y_Kepuasan    = get_col_or_mean(df_raw, c("Y_Kepuasan", "Y", "Kepuasan"), c("C2", "C3", "C4"))
+)
+
+cat("File numerik dibaca dari :", path_num, "\n")
+cat("Jumlah responden (baris) :", nrow(df), "\n")
+cat("Jumlah kolom data mentah :", ncol(df_raw), "\n")
+```
+
+## Pratinjau Struktur Data Numerik
+
+```{r preview-data}
+kable(
+  head(df, 10),
+  digits = 3,
+  caption = "10 Baris Pertama Variabel Penelitian (Skor Konstruk)"
+)
+```
+
+---
+
+# Statistika Deskriptif
+
+## Ringkasan Variabel Numerik
+
+```{r descriptive-numeric}
+vars <- c("X1_Kolaborasi", "X2_Fitur", "X3_Kemudahan", "Y_Kepuasan")
+label_vars <- c(
+  "Kolaborasi & Komunikasi (X1)",
+  "Fitur & Kegunaan (X2)",
+  "Kemudahan Penggunaan (X3)",
+  "Kepuasan Pengguna (Y)"
+)
+
+deskriptif <- data.frame(
+  Variabel = label_vars,
+  N        = sapply(df[vars], function(x) sum(!is.na(x))),
+  Mean     = sapply(df[vars], mean, na.rm = TRUE),
+  SD       = sapply(df[vars], sd, na.rm = TRUE),
+  Median   = sapply(df[vars], median, na.rm = TRUE),
+  Min      = sapply(df[vars], min, na.rm = TRUE),
+  Max      = sapply(df[vars], max, na.rm = TRUE),
+  row.names = NULL
+)
+
+kable(
+  deskriptif,
+  digits = 3,
+  caption = "Statistika Deskriptif Variabel Independen dan Dependen"
+)
+```
+
+## Ringkasan Data Kategorik Responden
+
+```{r descriptive-categorical}
+if (!is.null(df_kat)) {
+  kat_cols <- names(df_kat)[sapply(df_kat, function(col) {
+    u <- length(unique(na.omit(col)))
+    u >= 2 && u <= 10
+  })]
+
+  for (col_name in kat_cols) {
+    tab <- table(df_kat[[col_name]], useNA = "ifany")
+    prop <- round(prop.table(tab) * 100, 2)
+    res_tab <- data.frame(
+      Kategori   = names(tab),
+      Frekuensi  = as.numeric(tab),
+      Persentase = paste0(prop, "%")
+    )
+    print(kable(res_tab, caption = paste("Distribusi:", col_name)))
+  }
+} else {
+  cat("File Data_Kategorik_GitHub.csv tidak ditemukan di folder ini.\n")
+}
+```
+
+---
+
+# Analisis Regresi Linear Berganda (OLS)
+
+Model regresi linear berganda dirumuskan sebagai berikut:
+
+$$Y_{\text{Kepuasan}} = \beta_0 + \beta_1 X_{1,\text{Kolaborasi}} + \beta_2 X_{2,\text{Fitur}} + \beta_3 X_{3,\text{Kemudahan}} + \varepsilon$$
+
+```{r regression-model}
+model <- lm(Y_Kepuasan ~ X1_Kolaborasi + X2_Fitur + X3_Kemudahan, data = df)
+ringkasan <- summary(model)
+print(ringkasan)
+```
+
+## Tabel Koefisien & Uji Parsial (Uji-t)
+
+```{r coef-table}
+coef_mat <- as.data.frame(ringkasan$coefficients)
+coef_mat$Variabel <- c(
+  "(Intercept)",
+  "Kolaborasi & Komunikasi (X1)",
+  "Fitur & Kegunaan (X2)",
+  "Kemudahan Penggunaan (X3)"
+)
+coef_mat$Signifikansi <- ifelse(
+  coef_mat$`Pr(>|t|)` < 0.001, "*** (p < 0.001)",
+  ifelse(coef_mat$`Pr(>|t|)` < 0.01, "** (p < 0.01)",
+  ifelse(coef_mat$`Pr(>|t|)` < 0.05, "* (p < 0.05)", "Tidak Signifikan"))
+)
+
+tabel_regresi <- coef_mat[, c("Variabel", "Estimate", "Std. Error", "t value", "Pr(>|t|)", "Signifikansi")]
+colnames(tabel_regresi) <- c("Variabel", "Koefisien (B)", "Std. Error", "t-Hitung", "p-Value", "Keterangan")
+rownames(tabel_regresi) <- NULL
+
+kable(tabel_regresi, digits = 4, caption = "Hasil Estimasi Parameter Regresi Linear Berganda")
+```
+
+## Goodness of Fit & Uji Simultan (Uji-F)
+
+```{r model-fit}
+f_stat <- ringkasan$fstatistic
+f_pval <- pf(f_stat[1], f_stat[2], f_stat[3], lower.tail = FALSE)
+
+fit_df <- data.frame(
+  Metrik = c(
+    "R-Squared (Koefisien Determinasi)",
+    "Adjusted R-Squared",
+    "Residual Standard Error",
+    "F-Statistik",
+    "p-Value Uji-F"
+  ),
+  Nilai = c(
+    round(ringkasan$r.squared, 4),
+    round(ringkasan$adj.r.squared, 4),
+    round(ringkasan$sigma, 4),
+    round(f_stat[1], 4),
+    signif(f_pval, 4)
+  )
+)
+
+kable(fit_df, caption = "Ringkasan Ketepatan Model (Goodness of Fit)")
+```
+
+---
+
+# Uji Asumsi Klasik
+
+Pengujian asumsi klasik dilakukan untuk memastikan estimator OLS bersifat **BLUE** (*Best Linear Unbiased Estimator*).
+
+## Uji Normalitas Residual (Shapiro-Wilk)
+
+* **$H_0$**: Residual berdistribusi normal ($p > 0.05$).
+* **$H_1$**: Residual tidak berdistribusi normal ($p \le 0.05$).
+
+```{r assumption-normality}
+sw_test <- shapiro.test(residuals(model))
+print(sw_test)
+```
+
+## Uji Multikolinearitas (VIF)
+
+* Nilai **VIF < 10** (dan Tolerance > 0.1) menandakan tidak terjadi multikolinearitas serius antarvariabel independen.
+
+```{r assumption-vif}
+if (has_car) {
+  vif_vals <- car::vif(model)
+} else {
+  X_mat <- df[, c("X1_Kolaborasi", "X2_Fitur", "X3_Kemudahan")]
+  vif_vals <- sapply(names(X_mat), function(v) {
+    r2 <- summary(lm(as.formula(paste(v, "~ .")), data = X_mat))$r.squared
+    1 / (1 - r2)
+  })
+}
+
+vif_df <- data.frame(
+  Variabel  = c("Kolaborasi & Komunikasi (X1)", "Fitur & Kegunaan (X2)", "Kemudahan Penggunaan (X3)"),
+  VIF       = round(as.numeric(vif_vals), 4),
+  Tolerance = round(1 / as.numeric(vif_vals), 4),
+  Status    = ifelse(vif_vals < 10, "Bebas Multikolinearitas", "Terindikasi Multikolinearitas")
+)
+
+kable(vif_df, caption = "Hasil Uji Multikolinearitas (Variance Inflation Factor)")
+```
+
+## Uji Homoskedastisitas (Breusch-Pagan)
+
+* **$H_0$**: Varians residual konstan / homoskedastis ($p > 0.05$).
+
+```{r assumption-heteroscedasticity}
+if (has_lmtest) {
+  bp_test <- lmtest::bptest(model)
+  print(bp_test)
+} else {
+  cat("Paket 'lmtest' tidak tersedia. Jalankan install.packages('lmtest') untuk uji Breusch-Pagan.\n")
+}
+```
+
+## Uji Autokorelasi (Breusch-Godfrey)
+
+* **$H_0$**: Tidak terdapat autokorelasi pada residual ($p > 0.05$).
+
+```{r assumption-autocorrelation}
+if (has_lmtest) {
+  bg_test <- lmtest::bgtest(model)
+  print(bg_test)
+} else {
+  cat("Paket 'lmtest' tidak tersedia. Jalankan install.packages('lmtest') untuk uji Breusch-Godfrey.\n")
+}
+```
+
+## Uji Linearitas (Ramsey RESET)
+
+* **$H_0$**: Spesifikasi model sudah linear ($p > 0.05$).
+
+```{r assumption-linearity}
+if (has_lmtest) {
+  reset_test <- lmtest::resettest(model)
+  print(reset_test)
+} else {
+  cat("Paket 'lmtest' tidak tersedia. Jalankan install.packages('lmtest') untuk uji Ramsey RESET.\n")
+}
+```
+
+---
+
+# Visualisasi Hasil & Diagnostik
+
+## Gambar 1: Nilai Aktual vs Prediksi Kepuasan Pengguna
+
+```{r plot-actual-vs-pred}
+df_plot <- data.frame(
+  Aktual   = df$Y_Kepuasan,
+  Prediksi = fitted(model)
+)
+
+if (has_ggplot2) {
+  ggplot(df_plot, aes(x = Aktual, y = Prediksi)) +
+    geom_point(color = "#2C3E50", alpha = 0.75, size = 3) +
+    geom_abline(intercept = 0, slope = 1, color = "#E74C3C", linetype = "dashed", linewidth = 1) +
+    labs(
+      title = "Perbandingan Nilai Aktual vs Prediksi Kepuasan Pengguna GitHub",
+      subtitle = paste0("R-Squared = ", round(ringkasan$r.squared, 4),
+                        " | Adjusted R-Squared = ", round(ringkasan$adj.r.squared, 4)),
+      x = "Kepuasan Aktual (Y)",
+      y = "Kepuasan Prediksi Model (Y-hat)"
+    ) +
+    theme_minimal(base_size = 12)
+} else {
+  plot(df_plot$Aktual, df_plot$Prediksi,
+       pch = 19, col = "#2C3E50",
+       main = "Perbandingan Nilai Aktual vs Prediksi Kepuasan Pengguna GitHub",
+       xlab = "Kepuasan Aktual (Y)", ylab = "Kepuasan Prediksi Model (Y-hat)")
+  abline(0, 1, col = "#E74C3C", lwd = 2, lty = 2)
+}
+```
+
+## Gambar 2: Pengaruh Parsial Variabel X terhadap Kepuasan Pengguna (95% CI)
+
+```{r plot-coefficients}
+ci_95 <- confint(model)[-1, ]
+coef_plot_df <- data.frame(
+  Variabel = c(
+    "Kolaborasi & Komunikasi (X1)",
+    "Fitur & Kegunaan (X2)",
+    "Kemudahan Penggunaan (X3)"
+  ),
+  Estimate = coef(model)[-1],
+  Lower    = ci_95[, 1],
+  Upper    = ci_95[, 2]
+)
+
+if (has_ggplot2) {
+  ggplot(coef_plot_df, aes(x = Variabel, y = Estimate)) +
+    geom_hline(yintercept = 0, linetype = "dashed", color = "gray50") +
+    geom_errorbar(aes(ymin = Lower, ymax = Upper), width = 0.18, color = "#2980B9", linewidth = 1) +
+    geom_point(size = 4, color = "#2980B9") +
+    coord_flip() +
+    labs(
+      title = "Gambar 2. Pengaruh parsial variabel X terhadap kepuasan pengguna GitHub",
+      subtitle = "Garis putus-putus menunjukkan nilai nol (batas signifikansi pengaruh)",
+      x = NULL,
+      y = "Koefisien Regresi (B) & 95% CI"
+    ) +
+    theme_minimal(base_size = 12)
+} else {
+  barplot(coef_plot_df$Estimate, names.arg = coef_plot_df$Variabel,
+          col = "#2980B9", main = "Pengaruh parsial variabel X terhadap kepuasan pengguna GitHub",
+          ylab = "Koefisien Regresi (B)")
+  abline(h = 0, lty = 2, col = "red")
+}
+```
+
+## Gambar 3: Diagnostik Residual (Asumsi Klasik)
+
+```{r plot-diagnostics, fig.height=4.5, fig.width=9}
+par(mfrow = c(1, 2))
+plot(model, which = 1, col = "#2C3E50", pch = 19)
+plot(model, which = 2, col = "#2C3E50", pch = 19)
+par(mfrow = c(1, 1))
+```
+
+---
+
+# Kesimpulan
+
+1. Model regresi linear berganda memetakan hubungan simultan antara **Kolaborasi & Komunikasi (`X1`)**, **Fitur & Kegunaan (`X2`)**, dan **Kemudahan Penggunaan (`X3`)** terhadap **Kepuasan Pengguna GitHub (`Y`)**.
+2. Seluruh hasil estimasi koefisien, nilai $R^2$, uji signifikansi parsial maupun simultan, serta hasil pengujian asumsi klasik telah terdokumentasi secara otomatis dan *reproducible* dari dataset `Data_Numerik_GitHub.csv`.
